@@ -16,6 +16,7 @@ LINK_COLUMNS = ("工作页", "日志", "原日志", "工作记录", "目标")
 WORK_ID = re.compile(r"\d{4}-\d{2}-\d{2}-[^\r\n/\\]+")
 LINK = re.compile(r'\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s]+?))(?:\s+"[^"]*")?\s*\)')
 SEPARATOR = re.compile(r":?-{3,}:?")
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 PLACEHOLDER = re.compile(r"\{\{[^{}\r\n]*\}\}")
 
 
@@ -102,6 +103,11 @@ def visible_lines(lines):
         yield number, "".join(parts)
 
 
+def has_unfilled_placeholder(value):
+    # 只忽略成对、等长反引号包围的示例，保留同一字段其余文字的检查。
+    return "{{" in value and PLACEHOLDER.search(CODE_SPAN.sub(" ", value)) is not None
+
+
 def read_rows(path, active=False):
     lines = list(visible_lines(path.read_text(encoding="utf-8-sig").splitlines()))
     rows = []
@@ -130,7 +136,7 @@ def read_rows(path, active=False):
         tokens = re.findall(r"`([^`]+)`|([^`·、,，;；]+)", cells[id_col])
         ids = tuple(value for quoted, plain in tokens if (value := (quoted or plain).strip()))
         rows.append(Row(number, ids, cells[link_col], cells[state_col] if active else "",
-                        any(PLACEHOLDER.search(cell) for cell in cells)))
+                        any(has_unfilled_placeholder(cell) for cell in cells)))
     if not found:
         required = "工作 ID、状态和工作页" if active else "工作 ID 和工作页"
         raise ValueError(f"找不到含{required}列的 Markdown 表格")
@@ -158,7 +164,7 @@ def read_top(path):
             if field:
                 key, value = field.groups()
                 key = "状态" if key.startswith("状态") else key
-                if PLACEHOLDER.search(value):
+                if has_unfilled_placeholder(value):
                     errors.append(f"第 {number} 行 {key} 含未填写的模板占位符")
                 if key in fields:
                     message = f"第 {number} 行重复{key}（首次在第 {positions[key]} 行）"

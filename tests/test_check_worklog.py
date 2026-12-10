@@ -271,6 +271,23 @@ class WorklogCliTests(unittest.TestCase):
         self.write("logs/INDEX.md", INDEX_HEADER + self.catalog_row(summary="{{交付摘要}}"))
         self.assert_error(self.check())
 
+    def test_inline_template_examples_are_literal_in_home_index_and_status(self):
+        example = "验证 `{{ user.name }}` 与 ``fmt(`{{ title }}`)`` 的渲染"
+        self.write(self.home, TOP.replace("核对本次交付范围", example))
+        self.write("logs/INDEX.md", INDEX_HEADER + self.catalog_row(summary=example))
+        self.write("STATUS.md", "| 工作 ID | 状态 | 工作页 | 下一步 |\n"
+                   "| --- | --- | --- | --- |\n" + self.activity_row().rstrip() + f" {example} |\n")
+        self.assert_clean(self.check("--strict"))
+
+    def test_inline_example_does_not_hide_unfilled_prose_placeholder(self):
+        value = "验证 `{{ user.name }}`，负责人：{{负责人}}"
+        self.write(self.home, TOP.replace("核对本次交付范围", value))
+        self.assert_error(self.check(), "下一步 含未填写的模板占位符")
+
+    def test_unmatched_backtick_does_not_hide_unfilled_placeholder(self):
+        self.write("logs/INDEX.md", INDEX_HEADER + self.catalog_row(summary="待核对 `{{交付摘要}}"))
+        self.assert_error(self.check(), "未填写的模板占位符")
+
     def test_placeholders_in_historical_examples_are_not_errors(self):
         self.write(self.home, TOP + "\n历史模板示例：{{下一步}}\n\n```text\n{{证据}}\n```\n")
         self.write("logs/INDEX.md", INDEX_HEADER + self.catalog_row() +
