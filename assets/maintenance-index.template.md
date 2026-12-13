@@ -2,6 +2,5 @@
 
 | 要解决的问题 | 专题或使用入口 |
 | --- | --- |
-| {{目标与适用范围}} | {{专题链接}} |
 
-[当前工作](../STATUS.md) · [历史索引](../logs/INDEX.md) · [重要决策](decisions.md)
+[项目理解](../PROJECT.md) · [当前工作](../STATUS.md) · [历史索引](../logs/INDEX.md) · [重要决策](decisions.md)
