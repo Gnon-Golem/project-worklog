@@ -8,10 +8,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote
 
-
 STATES = ("进行中", "等待", "暂停", "阻塞", "已关闭")
 STATE_PREFIX = re.compile(rf"({'|'.join(STATES)})(?:$|[\s，。,（(；;：:、/])")
 TOP_FIELDS = ("目标与授权", "状态", "停点与证据", "下一步")
+EXTRA_FIELDS = ("待核实", "关联约定", "执行者", "当前占用", "旧 ID")
+FIELD_LINE = re.compile(r"^[-*]\s*(" + "|".join(
+    ("状态与最后确认停点",) + TOP_FIELDS + EXTRA_FIELDS
+) + r")\s*(?:[:：]|为)\s*(.*)")
 LINK_COLUMNS = ("工作页", "日志", "原日志", "工作记录", "目标")
 WORK_ID = re.compile(r"\d{4}-\d{2}-\d{2}-[^\r\n/\\]+")
 LINK = re.compile(r'\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s]+?))(?:\s+"[^"]*")?\s*\)')
@@ -27,6 +30,7 @@ class Row:
     link: str
     state: str
     unfilled: bool = False
+    empty: tuple[str, ...] = ()
 
 
 def local_path(root, base, name):
@@ -125,18 +129,22 @@ def read_rows(path, active=False):
             id_col = next((i for i, c in enumerate(names) if c in ("id", "工作id", "主工作id")), None)
             link_col = next((names.index(c) for c in LINK_COLUMNS if c in names), None)
             if id_col is not None and link_col is not None and (not active or "状态" in names):
-                columns = (id_col, link_col, names.index("状态") if active else None)
+                coordination = {name: names.index(name) for name in
+                                ("执行者", "负责人", "当前占用", "下一步或恢复条件", "下一步")
+                                if active and name in names}
+                columns = (id_col, link_col, names.index("状态") if active else None, coordination)
                 found = True
             continue
         if columns is None or all(SEPARATOR.fullmatch(c) for c in cells):
             continue
-        id_col, link_col, state_col = columns
+        id_col, link_col, state_col, coordination = columns
         # 补齐缺失的末列，后续诊断仍能指向原表格行。
         cells.extend([""] * (max(id_col, link_col, state_col or 0) + 1 - len(cells)))
         tokens = re.findall(r"`([^`]+)`|([^`·、,，;；]+)", cells[id_col])
         ids = tuple(value for quoted, plain in tokens if (value := (quoted or plain).strip()))
+        empty = tuple(name for name, col in coordination.items() if col >= len(cells) or not cells[col])
         rows.append(Row(number, ids, cells[link_col], cells[state_col] if active else "",
-                        any(has_unfilled_placeholder(cell) for cell in cells)))
+                        any(has_unfilled_placeholder(cell) for cell in cells), empty))
     if not found:
         required = "工作 ID、状态和工作页" if active else "工作 ID 和工作页"
         raise ValueError(f"找不到含{required}列的 Markdown 表格")
@@ -160,10 +168,12 @@ def read_top(path):
                 if line.startswith("# ") or line in ("## 最小续接资料", "## 续接摘要", "## 当前续接资料"):
                     continue
                 break
-            field = re.match(r"^[-*]\s*(目标与授权|状态(?:与最后确认停点)?|停点与证据|下一步)\s*(?:[:：]|为)\s*(.*)", line)
+            field = FIELD_LINE.match(line)
             if field:
                 key, value = field.groups()
                 key = "状态" if key.startswith("状态") else key
+                if key in EXTRA_FIELDS and not value:
+                    errors.append(f"第 {number} 行 {key} 为空")
                 if has_unfilled_placeholder(value):
                     errors.append(f"第 {number} 行 {key} 含未填写的模板占位符")
                 if key in fields:
@@ -241,6 +251,13 @@ def check(root, index, status, selected):
             elif missing:
                 reviews.append(f"{where}：旧格式未完整检查续接资料，缺少{'、'.join(missing)}")
             state = known_state(fields.get("状态", ""))
+            if fields.get("状态", "").strip("`*_。 ") == "已关闭":
+                reviews.append(f"{where}：请注明关闭结果（完成、取消、被替代等）")
+            if fields.get("待核实", "无") != "无":
+                if state == "已关闭":
+                    errors.append(f"{where}：仍有待核实动作，不能关闭")
+                else:
+                    reviews.append(f"{where}：先核实上轮动作，禁止直接重放")
             if state is None:
                 reviews.append(f"{where}：请人工核对顶部状态和活动登记")
             home_states[key] = (path, state)
@@ -251,6 +268,8 @@ def check(root, index, status, selected):
         if selected and not scope.intersection(row.ids):
             continue
         at = f"{status.relative_to(root)}:{row.line}"
+        if row.empty:
+            errors.append(f"{at} 活动表缺少{'、'.join(row.empty)}")
         if row.unfilled:
             errors.append(f"{at} 含未填写的模板占位符")
         if len(row.ids) != 1:
